@@ -19,7 +19,7 @@ export default function GlobalAssistantPanel() {
 
   // Don't show on the dedicated AI Assistant page — it has its own full chat
   const hidden = location.pathname === '/assistant';
-  if (hidden) return null;
+  
 
   // Keyboard shortcut Ctrl+J
   useEffect(() => {
@@ -44,6 +44,7 @@ export default function GlobalAssistantPanel() {
       setActiveId(conversations[0].id);
     }
   }, [open, conversations, activeId, createConversation]);
+  if (hidden) return null;
 
   const newConv = () => {
     const c = createConversation();
