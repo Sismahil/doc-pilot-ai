@@ -1,6 +1,21 @@
 
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
-import { getDocuments, requestUploadUrl, uploadFileToS3, completeUpload, buildLocalDocument } from '../services/documentService';
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+} from 'react';
+
+import {
+  getDocuments,
+  requestUploadUrl,
+  uploadFileToS3,
+  completeUpload,
+  buildLocalDocument,
+} from '../services/documentService';
+
 import { getConversations, sendMessage } from '../services/chatService';
 import { USE_MOCK_API } from '../services/api';
 import { generateId, fileExtension } from '../utils/format';
@@ -8,24 +23,6 @@ import { generateId, fileExtension } from '../utils/format';
 const STORAGE_KEY = 'docpilot_state_v1';
 
 const AppContext = createContext(null);
-
-// Normalize API and persisted conversation data
-function normalizeConversations(data) {
-  const list = Array.isArray(data)
-    ? data
-    : Array.isArray(data?.conversations)
-      ? data.conversations
-      : [];
-
-  return list
-    .filter(c => c && typeof c === 'object')
-    .map(c => ({
-      ...c,
-      messages: Array.isArray(c.messages) ? c.messages : [],
-      documentIds: Array.isArray(c.documentIds) ? c.documentIds : [],
-      title: c.title || 'New conversation',
-    }));
-}
 
 function loadPersisted() {
   if (!USE_MOCK_API) return null;
@@ -43,11 +40,13 @@ export function AppProvider({ children }) {
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
   const hydratedRef = useRef(false);
 
-  // Persist mock session state
+  // Persist mock session state.
   useEffect(() => {
-    if (!hydratedRef.current || !USE_MOCK_API) return;
+    if (!hydratedRef.current) return;
+    if (!USE_MOCK_API) return;
 
     try {
       sessionStorage.setItem(
@@ -55,11 +54,11 @@ export function AppProvider({ children }) {
         JSON.stringify({ documents, conversations })
       );
     } catch {
-      // Storage unavailable or full — non-fatal
+      // Storage unavailable or full — non-fatal.
     }
   }, [documents, conversations]);
 
-  // Load workspace data
+  // Load documents and conversations.
   useEffect(() => {
     let cancelled = false;
 
@@ -68,18 +67,10 @@ export function AppProvider({ children }) {
 
       if (
         persisted &&
-        (
-          (Array.isArray(persisted.documents) && persisted.documents.length > 0) ||
-          (Array.isArray(persisted.conversations) && persisted.conversations.length > 0)
-        )
+        (persisted.documents?.length || persisted.conversations?.length)
       ) {
-        setDocuments(
-          Array.isArray(persisted.documents) ? persisted.documents : []
-        );
-
-        setConversations(
-          normalizeConversations(persisted.conversations)
-        );
+        setDocuments(persisted.documents || []);
+        setConversations(persisted.conversations || []);
 
         hydratedRef.current = true;
         setLoading(false);
@@ -89,14 +80,13 @@ export function AppProvider({ children }) {
       try {
         const [docs, convs] = await Promise.all([
           getDocuments(),
-          getConversations()
+          getConversations(),
         ]);
 
         if (cancelled) return;
 
         setDocuments(Array.isArray(docs) ? docs : []);
-        setConversations(normalizeConversations(convs));
-
+        setConversations(Array.isArray(convs) ? convs : []);
       } catch (err) {
         if (!cancelled) {
           setError(err.message || 'Failed to load workspace data.');
@@ -124,7 +114,7 @@ export function AppProvider({ children }) {
         d.id === id
           ? {
               ...d,
-              ...(typeof patch === 'function' ? patch(d) : patch)
+              ...(typeof patch === 'function' ? patch(d) : patch),
             }
           : d
       )
@@ -141,7 +131,12 @@ export function AppProvider({ children }) {
   }, []);
 
   /**
-   * Upload document and simulate processing progress.
+   * Upload document workflow:
+   *
+   * 1. Request presigned S3 URL.
+   * 2. Upload actual file to S3.
+   * 3. Notify backend that upload is complete.
+   * 4. Add document to application state.
    */
   const uploadDocument = useCallback(
     async (file) => {
@@ -153,17 +148,45 @@ export function AppProvider({ children }) {
         doc: 'application/msword',
         xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        txt: 'text/plain'
+        txt: 'text/plain',
       };
 
-      const { documentId } = await requestUploadUrl({
+      const contentType =
+        typeMap[ext] || 'application/octet-stream';
+
+      // Current AWS Lambda implementation supports PDF only.
+      if (!USE_MOCK_API && ext !== 'pdf') {
+        throw new Error(
+          'The AWS backend currently supports PDF documents only.'
+        );
+      }
+
+      // Step 1: Request presigned S3 upload URL.
+      const { documentId, uploadUrl } = await requestUploadUrl({
         fileName: file.name,
-        contentType: typeMap[ext] || 'application/octet-stream',
+        contentType,
         fileSize: file.size,
       });
 
+      if (!documentId) {
+        throw new Error(
+          'The backend did not return a document ID.'
+        );
+      }
+
+      // Step 2: Upload the actual file to S3.
+      if (!USE_MOCK_API) {
+        await uploadFileToS3({
+          uploadUrl,
+          file,
+          contentType,
+        });
+      }
+
+      // Step 3: Confirm upload with backend.
       await completeUpload({ documentId });
 
+      // Step 4: Add document to application state.
       const doc = buildLocalDocument({
         documentId,
         fileName: file.name,
@@ -173,13 +196,19 @@ export function AppProvider({ children }) {
 
       setDocuments((prev) => [doc, ...prev]);
 
-      patchDocument(documentId, { status: 'processing' });
+      // Existing UI processing progress simulation.
+      patchDocument(documentId, {
+        status: 'processing',
+      });
 
       setTimeout(() => {
         patchDocument(documentId, (d) => ({
           status: 'processing',
           processing: {
-            pagesProcessed: Math.max(1, Math.round((d.pages || 10) * 0.4)),
+            pagesProcessed: Math.max(
+              1,
+              Math.round((d.pages || 10) * 0.4)
+            ),
             chunksIndexed: 6,
             progress: 40,
             indexed: false,
@@ -206,7 +235,7 @@ export function AppProvider({ children }) {
             pagesProcessed: doc.pages || 10,
             chunksIndexed: 18,
             progress: 100,
-            indexed: true
+            indexed: true,
           },
         });
       }, 5500);
@@ -226,7 +255,7 @@ export function AppProvider({ children }) {
       title: 'New conversation',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      documentIds: Array.isArray(documentIds) ? documentIds : [],
+      documentIds,
       messages: [],
     };
 
@@ -236,35 +265,21 @@ export function AppProvider({ children }) {
   }, []);
 
   const appendMessage = useCallback((conversationId, message) => {
-    if (!message || typeof message !== 'object') return;
-
-    const content = typeof message.content === 'string'
-      ? message.content
-      : '';
-
-    const safeMessage = {
-      ...message,
-      content
-    };
-
     setConversations((prev) =>
-      prev.map((c) => {
-        if (c.id !== conversationId) return c;
-
-        const messages = Array.isArray(c.messages)
-          ? c.messages
-          : [];
-
-        return {
-          ...c,
-          updatedAt: new Date().toISOString(),
-          title:
-            messages.length === 0 && safeMessage.role === 'user'
-              ? content.slice(0, 42) + (content.length > 42 ? '…' : '')
-              : c.title,
-          messages: [...messages, safeMessage],
-        };
-      })
+      prev.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              updatedAt: new Date().toISOString(),
+              title:
+                c.messages.length === 0 && message.role === 'user'
+                  ? message.content.slice(0, 42) +
+                    (message.content.length > 42 ? '…' : '')
+                  : c.title,
+              messages: [...c.messages, message],
+            }
+          : c
+      )
     );
   }, []);
 
@@ -272,7 +287,11 @@ export function AppProvider({ children }) {
     setConversations((prev) =>
       prev.map((c) =>
         c.id === conversationId
-          ? { ...c, messages: [], title: 'New conversation' }
+          ? {
+              ...c,
+              messages: [],
+              title: 'New conversation',
+            }
           : c
       )
     );
@@ -285,7 +304,8 @@ export function AppProvider({ children }) {
   }, []);
 
   /**
-   * Sends a user message and appends the assistant reply.
+   * Sends a user message through chatService
+   * and appends the assistant response.
    */
   const sendChatMessage = useCallback(
     async (conversationId, content, documentIds = []) => {
@@ -301,15 +321,15 @@ export function AppProvider({ children }) {
       const reply = await sendMessage({
         conversationId,
         message: content,
-        documentIds
+        documentIds,
       });
 
       const assistantMsg = {
         id: generateId('msg'),
         role: 'assistant',
-        content: typeof reply?.answer === 'string' ? reply.answer : '',
-        sources: Array.isArray(reply?.sources) ? reply.sources : [],
-        followUps: Array.isArray(reply?.followUps) ? reply.followUps : [],
+        content: reply.answer,
+        sources: reply.sources || [],
+        followUps: reply.followUps || [],
         createdAt: new Date().toISOString(),
       };
 
@@ -356,3 +376,4 @@ export function useApp() {
 
   return ctx;
 }
+ 
