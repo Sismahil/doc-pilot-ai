@@ -191,7 +191,7 @@ export function AppProvider({ children }) {
                 message.role === 'user'
                   ? message.content.slice(0, 42) + (message.content.length > 42 ? '…' : '')
                   : c.title,
-              messages: [...c.messages, message],
+              messages: [...(Array.isArray(c.messages) ? c.messages : []), message],
             }
           : c
       )
