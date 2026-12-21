@@ -1,25 +1,38 @@
-import React, { useState, useEffect, useRef } from 'react';
+
+import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Bot, X, Sparkles, Plus, Eraser, Trash2, MessageSquareText } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import ChatPanel from './ChatPanel';
 import { formatRelative } from '../../utils/format';
 
-/**
- * Global AI Assistant panel — available on every page.
- * Triggered by the floating button or Ctrl+J.
- * Slides in from the right side, just like Kiro's chat panel.
- */
-export default function GlobalAssistantPanel() {
-  const [open,       setOpen]       = useState(false);
-  const [activeId,   setActiveId]   = useState(null);
-  const [showList,   setShowList]   = useState(false);
-  const location = useLocation();
-  const { conversations, createConversation, clearConversation, deleteConversation } = useApp();
+// Stable fallback prevents undefined conversation errors
+const EMPTY_CONVERSATIONS = [];
 
-  // Don't show on the dedicated AI Assistant page — it has its own full chat
+export default function GlobalAssistantPanel() {
+  const [open, setOpen] = useState(false);
+  const [activeId, setActiveId] = useState(null);
+  const [showList, setShowList] = useState(false);
+
+  const location = useLocation();
+
+  // Safely retrieve application context
+  const app = useApp() || {};
+
+  const {
+    conversations: rawConversations,
+    createConversation,
+    clearConversation,
+    deleteConversation
+  } = app;
+
+  // Always ensure conversations is an array
+  const conversations = Array.isArray(rawConversations)
+    ? rawConversations
+    : EMPTY_CONVERSATIONS;
+
+  // Don't show on dedicated AI Assistant page
   const hidden = location.pathname === '/assistant';
-  
 
   // Keyboard shortcut Ctrl+J
   useEffect(() => {
@@ -28,8 +41,12 @@ export default function GlobalAssistantPanel() {
         e.preventDefault();
         setOpen(v => !v);
       }
-      if (e.key === 'Escape' && open) setOpen(false);
+
+      if (e.key === 'Escape' && open) {
+        setOpen(false);
+      }
     };
+
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [open]);
@@ -37,26 +54,45 @@ export default function GlobalAssistantPanel() {
   // Ensure there's always an active conversation
   useEffect(() => {
     if (!open) return;
+
     if (conversations.length === 0) {
-      const c = createConversation();
-      setActiveId(c.id);
-    } else if (!activeId || !conversations.find(c => c.id === activeId)) {
-      setActiveId(conversations[0].id);
+      if (typeof createConversation === 'function') {
+        const c = createConversation();
+        if (c?.id) setActiveId(c.id);
+      }
+      return;
+    }
+
+    const activeExists = conversations.some(
+      c => c?.id === activeId
+    );
+
+    if (!activeExists) {
+      const first = conversations.find(c => c?.id);
+      if (first) setActiveId(first.id);
     }
   }, [open, conversations, activeId, createConversation]);
+
   if (hidden) return null;
 
   const newConv = () => {
+    if (typeof createConversation !== 'function') return;
+
     const c = createConversation();
-    setActiveId(c.id);
-    setShowList(false);
+
+    if (c?.id) {
+      setActiveId(c.id);
+      setShowList(false);
+    }
   };
 
-  const active = conversations.find(c => c.id === activeId);
+  const active = conversations.find(
+    c => c?.id === activeId
+  );
 
   return (
     <>
-      {/* ── Floating trigger button ── */}
+      {/* Floating trigger button */}
       <button
         onClick={() => setOpen(v => !v)}
         title="AI Assistant (Ctrl+J)"
@@ -71,16 +107,14 @@ export default function GlobalAssistantPanel() {
           }
         `}
       >
-        {open
-          ? <X size={18} />
-          : <Bot size={20} />
-        }
+        {open ? <X size={18} /> : <Bot size={20} />}
+
         {!open && (
           <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-success border-2 border-bg" />
         )}
       </button>
 
-      {/* ── Backdrop (mobile) ── */}
+      {/* Backdrop (mobile) */}
       {open && (
         <div
           className="fixed inset-0 z-40 bg-black/20 backdrop-blur-[1px] lg:hidden"
@@ -88,7 +122,7 @@ export default function GlobalAssistantPanel() {
         />
       )}
 
-      {/* ── Slide-in panel ── */}
+      {/* Slide-in panel */}
       <div
         className={`
           fixed top-0 right-0 z-40 h-full
@@ -104,12 +138,14 @@ export default function GlobalAssistantPanel() {
           <div className="w-7 h-7 rounded-lg bg-accent/15 text-accent flex items-center justify-center shrink-0">
             <Sparkles size={14} />
           </div>
+
           <div className="flex-1 min-w-0">
             <p className="text-[13px] font-semibold truncate">
               {active?.title && active.title !== 'New conversation'
                 ? active.title
                 : 'DocPilot Assistant'}
             </p>
+
             <p className="text-[10px] text-ink3">
               {conversations.length} conversation{conversations.length !== 1 ? 's' : ''}
               {' · '}Ctrl+J to toggle
@@ -137,7 +173,7 @@ export default function GlobalAssistantPanel() {
           {/* Clear */}
           {active?.messages?.length > 0 && (
             <button
-              onClick={() => clearConversation(activeId)}
+              onClick={() => clearConversation?.(activeId)}
               className="p-1.5 rounded-lg text-ink3 hover:text-ink hover:bg-panel2 cursor-pointer transition-colors"
               title="Clear conversation"
             >
@@ -155,7 +191,7 @@ export default function GlobalAssistantPanel() {
           </button>
         </div>
 
-        {/* Conversation list (history drawer) */}
+        {/* Conversation history */}
         {showList && (
           <div className="border-b border-line bg-panel2/60 max-h-56 overflow-y-auto shrink-0">
             <div className="px-3 py-2">
@@ -166,21 +202,36 @@ export default function GlobalAssistantPanel() {
                 <Plus size={13} /> New conversation
               </button>
             </div>
-            {conversations.map(c => (
+
+            {conversations.filter(Boolean).map(c => (
               <div
                 key={c.id}
                 className={`group flex items-center gap-2 px-3 py-2 cursor-pointer transition-colors ${
                   c.id === activeId ? 'bg-accent/8 text-accent' : 'text-ink2 hover:bg-panel2 hover:text-ink'
                 }`}
-                onClick={() => { setActiveId(c.id); setShowList(false); }}
+                onClick={() => {
+                  setActiveId(c.id);
+                  setShowList(false);
+                }}
               >
                 <MessageSquareText size={12} className="shrink-0" />
+
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-medium truncate">{c.title}</p>
-                  <p className="text-[10px] text-ink3">{formatRelative(c.updatedAt)}</p>
+                  <p className="text-[11px] font-medium truncate">
+                    {c.title || 'New conversation'}
+                  </p>
+
+                  <p className="text-[10px] text-ink3">
+                    {c.updatedAt ? formatRelative(c.updatedAt) : ''}
+                  </p>
                 </div>
+
                 <button
-                  onClick={e => { e.stopPropagation(); deleteConversation(c.id); }}
+                  onClick={e => {
+                    e.stopPropagation();
+                    deleteConversation?.(c.id);
+                    if (c.id === activeId) setActiveId(null);
+                  }}
                   className="p-1 rounded opacity-0 group-hover:opacity-100 text-ink3 hover:text-danger cursor-pointer transition-all"
                 >
                   <Trash2 size={11} />
