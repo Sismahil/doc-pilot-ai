@@ -1,6 +1,6 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
-import { getDocuments, requestUploadUrl, completeUpload, buildLocalDocument } from '../services/documentService';
+import { getDocuments, requestUploadUrl, uploadFileToS3, completeUpload, buildLocalDocument } from '../services/documentService';
 import { getConversations, sendMessage } from '../services/chatService';
 import { USE_MOCK_API } from '../services/api';
 import { generateId, fileExtension } from '../utils/format';
