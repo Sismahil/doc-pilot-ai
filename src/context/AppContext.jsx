@@ -187,7 +187,8 @@ export function AppProvider({ children }) {
               ...c,
               updatedAt: new Date().toISOString(),
               title:
-                c.messages.length === 0 && message.role === 'user'
+                (Array.isArray(c.messages) ? c.messages.length : 0) === 0 &&
+                message.role === 'user'
                   ? message.content.slice(0, 42) + (message.content.length > 42 ? '…' : '')
                   : c.title,
               messages: [...c.messages, message],
