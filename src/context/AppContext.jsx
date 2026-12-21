@@ -3,7 +3,6 @@ import { getDocuments, requestUploadUrl, completeUpload, buildLocalDocument } fr
 import { getConversations, sendMessage } from '../services/chatService';
 import { USE_MOCK_API } from '../services/api';
 import { generateId, fileExtension } from '../utils/format';
-
 const STORAGE_KEY = 'docpilot_state_v1';
 
 const AppContext = createContext(null);
@@ -97,11 +96,26 @@ export function AppProvider({ children }) {
     async (file) => {
       const ext = fileExtension(file.name);
       const typeMap = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', txt: 'text/plain' };
-      const { documentId } = await requestUploadUrl({
+      const contentType = typeMap[ext] || 'application/octet-stream';
+      const { documentId, uploadUrl } = await requestUploadUrl({
         fileName: file.name,
-        contentType: typeMap[ext] || 'application/octet-stream',
+        contentType,
         fileSize: file.size,
       });
+
+      // Step 2 — upload file directly to S3 using the presigned URL
+      if (!USE_MOCK_API) {
+        const s3Response = await fetch(uploadUrl, {
+          method: 'PUT',
+          body: file,
+          headers: { 'Content-Type': contentType },
+        });
+        if (!s3Response.ok) {
+          throw new Error(`Failed to upload to S3: ${s3Response.status}`);
+        }
+      }
+
+      // Step 3 — notify Lambda upload is done → triggers Knowledge Base sync
       await completeUpload({ documentId });
 
       const doc = buildLocalDocument({
@@ -245,4 +259,3 @@ export function useApp() {
   if (!ctx) throw new Error('useApp must be used inside AppProvider');
   return ctx;
 }
-
