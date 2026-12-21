@@ -31,6 +31,9 @@ export default function Assistant() {
   const [initialPrompt, setInitialPrompt] = useState(location.state?.prompt || null);
 
   const active = conversations.find((c) => c.id === activeId);
+  const activeMessages = Array.isArray(active?.messages)
+    ? active.messages
+    : [];
   const readyDocs = mockDocuments.filter((d) => d.status === 'ready');
 
   // Ensure there is always an active conversation. If a prompt is pending
